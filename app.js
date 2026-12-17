@@ -569,8 +569,25 @@ function otherSalesToday() {
     return sum + (payment.method !== 'Efectivo' ? payment.amount : 0);
   }, 0);
 }
-function cashExpensesToday() { return state.expenses.filter(expense=>expense.shiftId===state.cashShift?.id&&expense.method==='Efectivo').reduce((sum,expense)=>sum+expense.amount,0); }
-function cashPurchasesToday() { return state.purchases.filter(purchase=>purchase.shiftId===state.cashShift?.id&&purchase.method==='Efectivo').reduce((sum,purchase)=>sum+purchase.total,0); }
+// Turno al que pertenece un gasto o compra según la fecha elegida. Uno con fecha anterior al día en que se abrió el
+// turno no salió del cajón de este turno (se pagó otro día): queda sin turno, no descuenta del efectivo esperado y
+// sigue contando en los reportes por su fecha. Un turno que pasa la medianoche acepta la fecha de apertura y las siguientes.
+function turnoParaFecha(date) {
+  const turno = state.cashShift;
+  if (!turno || turno.status !== 'open') return null;
+  const desde = turno.date || localISO(new Date(turno.openedAt || Date.now()));
+  return date && date < desde ? null : turno.id;
+}
+globalThis.turnoParaFecha = turnoParaFecha;
+// Gasto o compra que sale del cajón del turno abierto: del turno y con fecha desde el día de apertura (los que se
+// guardaron antes de turnoParaFecha con una fecha anterior quedaron amarrados al turno; aquí tampoco descuentan)
+function salioDelCajon(registro) {
+  const turno = state.cashShift;
+  if (!turno || registro.shiftId !== turno.id || registro.method !== 'Efectivo') return false;
+  return !(registro.date && turno.date && registro.date < turno.date);
+}
+function cashExpensesToday() { return state.expenses.filter(salioDelCajon).reduce((sum,expense)=>sum+expense.amount,0); }
+function cashPurchasesToday() { return state.purchases.filter(salioDelCajon).reduce((sum,purchase)=>sum+purchase.total,0); }
 function tipsToday() { return tipsOf(currentShiftPayments()); }
 function expectedCash() { if (!isShiftOpen()) return 0; return Number(state.cashShift?.openingCash || 0)+cashSalesToday()+tipsToday().cash-cashExpensesToday()-cashPurchasesToday(); } // la propina en efectivo está en la caja, aunque no sea venta
 globalThis.formatQty = formatQty;
@@ -1947,13 +1964,13 @@ function saveExpense() {
     createdAt: Date.now(),
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
-    shiftId: state.cashShift.id,
+    ...(turnoParaFecha(date) ? { shiftId: state.cashShift.id } : { fueraDeTurno: true }),
     sync_status: 'pending'
   });
   saveState();
   document.querySelector('#expenseDialog').close();
   renderAll();
-  showToast('Gasto registrado.');
+  showToast(turnoParaFecha(date) ? 'Gasto registrado.' : 'Gasto registrado con su fecha: no se descuenta de la caja de este turno.');
   if (globalThis.NexoSync?.syncAll) {
     globalThis.NexoSync.syncAll().catch(() => {});
   }

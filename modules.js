@@ -626,7 +626,8 @@ function savePurchase() {
     createdAt: Date.now(),
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
-    shiftId: state.cashShift.id,
+    // Fecha anterior al turno: no salió del cajón de hoy (ver turnoParaFecha en app.js)
+    ...(typeof turnoParaFecha !== 'function' || turnoParaFecha(date) ? { shiftId: state.cashShift.id } : { fueraDeTurno: true }),
     userName: actor().userName,
     sync_status: 'pending'
   });
